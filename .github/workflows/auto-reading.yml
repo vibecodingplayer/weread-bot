@@ -1,9 +1,9 @@
 name: Auto Reading Bot
 
 on:
-  # 每天北京时间 06:30 触发（UTC 前一天 22:30）
+  # 每天北京时间 06:07 触发（UTC 前一天 22:07）
   schedule:
-    - cron: '30 22 * * *'
+    - cron: '7 22 * * *'
 
   # 手动触发
   workflow_dispatch:

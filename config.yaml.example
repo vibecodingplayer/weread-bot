@@ -238,7 +238,8 @@ hack:
   # 刷新失败时会自动尝试相反值和不传 ql；三种形式均失败才判定 Cookie 失效
   cookie_refresh_ql: false
 
-# 定时任务配置（仅在 startup_mode 为 scheduled 时生效）
+# 仅用于程序自身的 scheduled 模式。GitHub Actions 使用 immediate 模式，
+# 触发时间在 .github/workflows/auto-reading.yml 中设置。
 schedule:
   enabled: false   # 是否启用定时任务（true 时按 cron_expression 执行）
   # Cron 表达式，支持标准五段式及简化格式

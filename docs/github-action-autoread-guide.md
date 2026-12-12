@@ -46,7 +46,7 @@ curl 'https://weread.qq.com/web/book/read' -H 'cookie: wr_skey=user2; ...' --dat
 
 | Secret 名称 | 说明 | 默认值 |
 |------------|------|------|
-| `TARGET_DURATION` | 默认阅读时长，格式如 `5-10`；用于定时触发或手动触发留空时的默认值 | 1-2 |
+| `TARGET_DURATION` | 默认阅读时长，格式如 `5-10`；用于定时触发或手动触发留空时的默认值 | 45-60 |
 | `MAX_CONCURRENT_USERS` | 多用户并发数量（>=1） | 1 |
 | `MAX_CONSECUTIVE_FAILURES` | 单个用户连续阅读失败上限，达到后结束该会话 | 5 |
 | `HACK_COOKIE_REFRESH_QL` | Cookie 刷新首选 `ql` 值，失败时自动尝试其他兼容形式 | false |
@@ -179,23 +179,23 @@ curl 'https://weread.qq.com/web/book/read' -H 'cookie: wr_skey=user2; ...' --dat
 1. 在 **Actions** 页面，选择 **Auto Reading Bot** workflow
 2. 点击 **Run workflow** 按钮
 3. 配置运行参数：
-   - **阅读时长**: 格式为 `60-90`，表示随机 60-90 分钟；留空时优先使用仓库 Secret `TARGET_DURATION`，否则默认 `1-2`
+   - **阅读时长**: 格式为 `60-90`，表示随机 60-90 分钟；留空时优先使用仓库 Secret `TARGET_DURATION`，否则默认 `45-60`
    - **阅读模式**: 选择阅读策略
    - **启用通知**: 是否发送完成通知
    - **启用执行历史**: 是否在运行后保存最近执行记录
    - **历史保留条数**: 最近执行记录最多保留多少条
 
-#### 定时触发（可选）
+#### 每天定时触发
 
-Fork 后默认不会自动定时运行，因为仓库中的 `.github/workflows/auto-reading.yml` 仍然把 `schedule` 注释掉了。若希望自动定时运行，必须先取消该注释，再按需要调整 cron 表达式：
+本仓库的 `.github/workflows/auto-reading.yml` 已配置为每天北京时间 06:07 触发一次。GitHub 按默认分支上的配置调度，实际启动时间可能延后。
 
 ```yaml
 on:
-  # 取消注释以下行启用定时触发
   schedule:
-    - cron: '0 0 * * *'    # UTC 00:00 = 北京时间 08:00
-    - cron: '0 12 * * *'   # UTC 12:00 = 北京时间 20:00
+    - cron: '7 22 * * *'   # UTC 前一天 22:07
 ```
+
+在 **Actions → Auto Reading Bot** 中按 `event:schedule` 筛选，确认当天是否有新记录。手动运行和重新运行旧任务都不能验证新的定时配置。
 
 ## ⚙️ 配置参数说明
 
@@ -211,14 +211,14 @@ on:
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
-| `target_duration` | 留空 | 手动触发时可直接填写；留空则优先使用 Secret `TARGET_DURATION`，否则回退到 `1-2` |
+| `target_duration` | 留空 | 手动触发时可直接填写；留空则优先使用 Secret `TARGET_DURATION`，否则回退到 `45-60` |
 | `reading_mode` | `smart_random` | 阅读模式 |
 | `notify_enabled` | `true` | 是否启用通知 |
 | `notify_only_on_failure` | `false` | 仅失败时发送通知 |
 | `history_enabled` | `true` | 是否启用执行历史持久化 |
 | `history_max_entries` | `50` | 执行历史最多保留多少条 |
 
-当在 GitHub Actions 中手动触发 `auto-reading.yml` 时，可以直接在界面填写 `target_duration` 覆盖本次阅读时长；若留空，则 workflow 会优先读取仓库 Secret `TARGET_DURATION`，再回退到默认值 `1-2`。这对 fork 后不想改 workflow 代码、但想给定时任务设置默认时长的场景尤其有用。
+手动运行时填写的时长只对当次生效。定时运行使用仓库 Secret `TARGET_DURATION`，未设置时默认阅读 45–60 分钟。
 
 同时，你也可以直接在界面勾选以上两个通知开关：`notify_enabled` 控制是否生成阅读成功摘要，`notify_only_on_failure` 则对应 `config.yaml` 中的 `notification.only_on_failure`，会自动关闭 `session_success` 和 `multi_user_summary` 两类成功事件，仅保留失败/异常通知。
 
@@ -307,7 +307,7 @@ A: 是的，GitHub 免费账户每月有 2000 分钟的 Actions 使用时间。�
 
 ### Q: 如何设置定时运行？
 
-A: 先取消 `.github/workflows/auto-reading.yml` 中 `schedule` 部分的注释，并根据需要调整 cron 表达式。注意时间为 UTC 时间。如果你 fork 后不想继续改代码，但想调整默认阅读时长，可以额外配置仓库 Secret `TARGET_DURATION`，例如 `5-10`。
+A: 新 fork 先在 Actions 页面启用工作流。需要改时间时，修改 `.github/workflows/auto-reading.yml` 中的 UTC cron 表达式并合入默认分支。只调整阅读时长时，设置仓库 Secret `TARGET_DURATION` 即可，例如 `5-10`。
 
 ### Q: GitHub Actions 里的执行历史保存在哪里？
 
