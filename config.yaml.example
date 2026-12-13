@@ -239,7 +239,7 @@ hack:
   cookie_refresh_ql: false
 
 # 仅用于程序自身的 scheduled 模式。GitHub Actions 使用 immediate 模式，
-# 触发时间在 .github/workflows/auto-reading.yml 中设置。
+# 主计划和补查时间分别在 .github/workflows/auto-reading.yml 和 reading-backup.yml 中设置。
 schedule:
   enabled: false   # 是否启用定时任务（true 时按 cron_expression 执行）
   # Cron 表达式，支持标准五段式及简化格式

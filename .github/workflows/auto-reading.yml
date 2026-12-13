@@ -4,6 +4,7 @@ on:
   # 每天北京时间 06:07 触发（UTC 前一天 22:07）
   schedule:
     - cron: '7 22 * * *'
+  workflow_call:
 
   # 手动触发
   workflow_dispatch:
@@ -45,29 +46,108 @@ on:
 
 permissions:
   contents: read
+  actions: read
+
+# 主计划、补查、手动和重跑共用同一把锁，先完成的任务会留下阅读步骤记录。
+concurrency:
+  group: weread-daily
+  cancel-in-progress: false
 
 jobs:
   auto-reading:
     runs-on: ubuntu-latest
     timeout-minutes: 120  # 2小时超时
-    
+
     steps:
+    - name: Check today's reading
+      id: daily
+      shell: python
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        import json
+        import os
+        from datetime import datetime, timedelta, timezone
+        from urllib.parse import urlencode
+        from urllib.request import Request, urlopen
+
+        bj = timezone(timedelta(hours=8))
+        now = datetime.now(bj)
+        today = now.date()
+        api = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions"
+        event = os.environ["GITHUB_EVENT_NAME"]
+
+        def get(path: str) -> dict:
+            request = Request(api + path, headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+            })
+            with urlopen(request, timeout=20) as response:
+                return json.load(response)
+
+        def skip_reason() -> str:
+            if event == "push":
+                with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+                    message = json.load(f)["head_commit"]["message"].strip()
+                if message != f"Daily reading request {today}":
+                    return "启动请求与北京时间当天不符。"
+            if event != "workflow_dispatch" and (now.hour, now.minute) < (6, 7):
+                return "昨日任务已过期，等待今天的 06:07 计划。"
+
+            # 按实际阅读步骤的启动日判断；跨日排队、跳过和手动重跑不能只看 run 的结论。
+            since = (now - timedelta(days=1)).astimezone(timezone.utc)
+            query = urlencode({"created": ">=" + since.strftime("%Y-%m-%dT%H:%M:%SZ"), "per_page": 100})
+            runs = get("/runs?" + query)
+            if runs["total_count"] > len(runs["workflow_runs"]):
+                raise RuntimeError("运行记录不完整，停止本次启动以防重复。")
+            for run in runs["workflow_runs"]:
+                if run["path"] not in (".github/workflows/auto-reading.yml", ".github/workflows/reading-backup.yml"):
+                    continue
+                if str(run["id"]) == os.environ["GITHUB_RUN_ID"] and run["run_attempt"] == 1:
+                    continue
+                jobs = get(f"/runs/{run['id']}/jobs?filter=all&per_page=100")
+                if jobs["total_count"] > len(jobs["jobs"]):
+                    raise RuntimeError("作业记录不完整，停止本次启动以防重复。")
+                for job in jobs["jobs"]:
+                    for step in job.get("steps", []):
+                        if step["name"] != "Run WeRead Bot" or not step.get("started_at"):
+                            continue
+                        if step["conclusion"] == "skipped":
+                            continue
+                        started = datetime.fromisoformat(step["started_at"].replace("Z", "+00:00"))
+                        if started.astimezone(bj).date() != today:
+                            continue
+                        if event == "workflow_dispatch" and step["conclusion"] == "failure":
+                            continue  # 修复登录等问题后允许手动重试。
+                        return f"今日已启动过阅读，跳过重复请求：[查看运行]({run['html_url']})。"
+            return ""
+
+        reason = skip_reason()
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("start=" + ("false" if reason else "true"), file=output)
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            print(f"{today}（北京时间） · {reason or '今日首次启动或手动重试。'}", file=summary)
+
     - name: Checkout code
+      if: steps.daily.outputs.start == 'true'
       uses: actions/checkout@v4
       with:
         persist-credentials: false
 
     - name: Set up Python 3.11
+      if: steps.daily.outputs.start == 'true'
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
 
     - name: Install dependencies
+      if: steps.daily.outputs.start == 'true'
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
     - name: Resolve runtime parameters
+      if: steps.daily.outputs.start == 'true'
       env:
         INPUT_TARGET_DURATION: ${{ github.event.inputs.target_duration }}
         SECRET_TARGET_DURATION: ${{ secrets.TARGET_DURATION }}
@@ -85,6 +165,7 @@ jobs:
         echo "TARGET_DURATION=$target_duration" >> "$GITHUB_ENV"
 
     - name: Create config file
+      if: steps.daily.outputs.start == 'true'
       run: |
         cat > config.yaml <<EOF
         app:
@@ -144,9 +225,11 @@ jobs:
         EOF
 
     - name: Create logs directory
+      if: steps.daily.outputs.start == 'true'
       run: mkdir -p logs
 
     - name: Run WeRead Bot
+      if: steps.daily.outputs.start == 'true'
       env:
         # Cookie刷新QL属性，根据不同用户的环境，可能需要设置为True或False来确保cookie刷新正常工作，默认值为false
         HACK_COOKIE_REFRESH_QL: ${{ secrets.HACK_COOKIE_REFRESH_QL }}
@@ -210,7 +293,7 @@ jobs:
         python weread-bot.py --config config.yaml
 
     - name: Upload runtime artifacts
-      if: always()
+      if: always() && steps.daily.outputs.start == 'true'
       uses: actions/upload-artifact@v4
       with:
         name: weread-runtime-${{ github.run_id }}

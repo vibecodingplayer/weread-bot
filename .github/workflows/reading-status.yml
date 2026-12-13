@@ -28,7 +28,9 @@ jobs:
 
           api = os.environ["GITHUB_API_URL"]
           repo = os.environ["GITHUB_REPOSITORY"]
-          workflow_url = f"{api}/repos/{repo}/actions/workflows/auto-reading.yml"
+          actions = f"{api}/repos/{repo}/actions"
+          workflow_url = f"{actions}/workflows/auto-reading.yml"
+          backup_url = f"{actions}/workflows/reading-backup.yml"
           beijing = timezone(timedelta(hours=8))
 
           def get_json(url):
@@ -38,27 +40,40 @@ jobs:
               with urlopen(Request(url, headers=headers), timeout=20) as response:
                   return json.load(response)
 
-          def latest(event, status=None):
-              query = {"branch": os.environ["DEFAULT_BRANCH"], "event": event, "per_page": 1}
+          def latest(event, status=None, *, workflow=workflow_url, branch=os.environ["DEFAULT_BRANCH"]):
+              query = {"branch": branch, "event": event, "per_page": 1}
               if status:
                   query["status"] = status
-              runs = get_json(f"{workflow_url}/runs?{urlencode(query)}")["workflow_runs"]
+              runs = get_json(f"{workflow}/runs?{urlencode(query)}")["workflow_runs"]
               return runs[0] if runs else None
 
           def started(run):
               return datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
 
+          def reading_step(run):
+              jobs = get_json(f"{actions}/runs/{run['id']}/jobs?filter=all&per_page=100")["jobs"]
+              steps = [s for job in jobs for s in job.get("steps", [])
+                       if s["name"] == "Run WeRead Bot" and s.get("started_at")
+                       and s["conclusion"] != "skipped"]
+              if not steps:
+                  return "未执行阅读步骤"
+              step = max(steps, key=lambda s: s["started_at"])
+              when = datetime.fromisoformat(step["started_at"].replace("Z", "+00:00"))
+              return f"{when.astimezone(beijing):%m-%d %H:%M} · {step['conclusion'] or step['status']}"
+
           state = get_json(workflow_url)["state"]
           scheduled = latest("schedule")
           last_success = latest("schedule", "success")
           manual = latest("workflow_dispatch")
+          backup = latest("schedule", workflow=backup_url)
+          clock = latest("push", workflow=backup_url, branch="codex/reading-clock")
           now = datetime.now(timezone.utc)
 
           problem = ""
           if state != "active":
               problem = f"GitHub 显示工作流未启用（{state}）。"
           elif not scheduled or now - started(scheduled) >= timedelta(hours=48):
-              problem = "最近 48 小时没有定时触发记录。"
+              problem = "最近 48 小时没有主计划记录，请同时查看补查和电脑请求的阅读步骤。"
           elif scheduled["status"] == "completed" and scheduled["conclusion"] != "success":
               problem = f"最近的定时任务已触发，结果为 {scheduled['conclusion']}。"
 
@@ -66,15 +81,16 @@ jobs:
               checked = now.astimezone(beijing).strftime("%Y-%m-%d %H:%M")
               print(f"查询时间 {checked}（北京时间），工作流状态 `{state}`。\n", file=summary)
               print(problem or "最近 48 小时有定时触发记录。", file=summary)
-              print("\n| 运行 | 开始时间（北京时间） | 状态 |", file=summary)
-              print("| --- | --- | --- |", file=summary)
-              for label, run in [("最近定时", scheduled), ("最近定时成功", last_success), ("最近手动", manual)]:
+              print("\n| 入口 | 创建时间（北京时间） | 工作流 | 阅读步骤（北京时间） |", file=summary)
+              print("| --- | --- | --- | --- |", file=summary)
+              for label, run in [("主计划", scheduled), ("最近成功的主工作流（含跳过）", last_success),
+                                 ("云端补查", backup), ("电脑请求", clock), ("手动", manual)]:
                   if run is None:
-                      print(f"| {label} | — | 无记录 |", file=summary)
+                      print(f"| {label} | — | 无记录 | — |", file=summary)
                       continue
                   when = started(run).astimezone(beijing).strftime("%Y-%m-%d %H:%M")
                   status = run["conclusion"] or run["status"]
-                  print(f"| [{label}]({run['html_url']}) | {when} | `{status}` |", file=summary)
+                  print(f"| [{label}]({run['html_url']}) | {when} | `{status}` | {reading_step(run)} |", file=summary)
 
           if problem:
               print(f"::warning::{problem}")

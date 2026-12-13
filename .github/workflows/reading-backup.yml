@@ -1,0 +1,18 @@
+name: Daily Reading Backup
+
+on:
+  # 北京时间 11:37 补查。电脑在线时还可以通过专用分支发送当天的请求。
+  schedule:
+    - cron: '37 3 * * *'
+  push:
+    branches: [codex/reading-clock]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  backup:
+    if: github.event_name == 'schedule' || (github.actor == github.repository_owner && !github.event.deleted)
+    uses: ./.github/workflows/auto-reading.yml
+    secrets: inherit
